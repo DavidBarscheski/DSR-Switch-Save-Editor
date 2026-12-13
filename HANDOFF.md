@@ -15,6 +15,9 @@ Done: Stats, Items, Add screens; key items (slots 0-63) and ammo; multi-characte
 Debug screen was REMOVED (its items were placeholders); Elite Cleric + Mage Smith armor are hidden
 behind ZL+ZR on the Add screen (research/gen_addable.py CUT_ARMOR -> source/cut_data.inc).
 Hardware-verified by the owner: everything except key items and the cut armor (those stay labelled Experimental).
+Builds screen (Dec 2026, branch builds-tab): include/builds.h + source/builds.cpp hold 11 presets (stats, start class,
++0 gear by tag/id) with credits. Apply only raises stats and adds missing gear; Y reverts the 8 stats + Level and the
+build's gear added this session. Not yet run on hardware; HP/stamina recalculation after a big Vitality change is untested.
 
 Open: the "broken item" icon on equipped added items could not be reproduced by the user (closed
 unless it returns). Ideas, each to confirm first: custom items using the spare ids/slots, +N upgraded

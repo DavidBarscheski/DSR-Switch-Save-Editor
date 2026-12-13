@@ -10,7 +10,8 @@
 namespace dsr {
 
 enum class Mode { Edit, ConfirmSave, ConfirmQuit };
-enum class Screen { Stats, Items, Add };
+enum class Screen { Stats, Items, Add, Builds };
+constexpr int kScreenCount = 4;
 enum class Tone { Info, Good, Bad };
 
 struct Banner {
@@ -23,7 +24,7 @@ struct EditorView {
     const AddList* add = nullptr;
     std::string user, file;
     Screen screen = Screen::Stats;
-    int statSel = 0, itemSel = 0;
+    int statSel = 0, itemSel = 0, buildSel = 0;
     Mode mode = Mode::Edit;
     Banner msg;
     uint32_t addQty = 1;    // amount the Add screen will add (stackable items)

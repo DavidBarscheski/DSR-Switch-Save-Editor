@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "builds.h"
 #include "catalog.h"
 #include "gfx_sdl.h"
 #include "input.h"
@@ -331,6 +332,7 @@ void editorLoop(dsr::Save& save, const std::string& user, const std::string& fil
     bool recovery = false; // set after a save that may have changed the file; blocks further saves
     Screen screen = Screen::Stats;
     int sels[2] = {0, 0};  // selection on the Stats and Items screens
+    int buildSel = 0;      // selection on the Builds screen
     AddList add(8);
     Mode mode = Mode::Edit;
     Banner msg;
@@ -406,14 +408,43 @@ void editorLoop(dsr::Save& save, const std::string& user, const std::string& fil
                 if (save.dirty()) mode = Mode::ConfirmQuit;
                 else return;
             }
-            // ZL and ZR (and -) switch between the Stats, Items and Add screens.
+            // ZL and ZR (and -) switch between the Stats, Items, Add and Builds screens.
             int tabStep = (d & HidNpadButton_ZR) || (d & HidNpadButton_Minus) ? 1 : (d & HidNpadButton_ZL) ? -1 : 0;
             if (tabStep) {
-                screen = (Screen)((((int)screen + tabStep) % 3 + 3) % 3);
+                screen = (Screen)((((int)screen + tabStep) % kScreenCount + kScreenCount) % kScreenCount);
                 msg = Banner();
             }
 
-            if (screen == Screen::Add) {
+            if (screen == Screen::Builds) {
+                const int n = (int)kBuildCount;
+                if (up) buildSel = (buildSel + n - 1) % n;
+                if (down) buildSel = (buildSel + 1) % n;
+                if (pageUp) buildSel = std::max(0, buildSel - 8);
+                if (pageDown) buildSel = std::min(n - 1, buildSel + 8);
+                const BuildDef& b = kBuilds[buildSel];
+                if (save.editable() && (d & HidNpadButton_X)) {
+                    BuildApplyResult r = applyBuild(save, b);
+                    char buf[200];
+                    Tone tone = Tone::Good;
+                    if (r.statsRaised == 0 && r.itemsAdded == 0 && r.itemsFailed == 0) {
+                        std::snprintf(buf, sizeof(buf), "Your character already has the stats and gear of %s.", b.name);
+                        tone = Tone::Info;
+                    } else if (r.itemsFailed) {
+                        std::snprintf(buf, sizeof(buf), "%s: raised %u stats and added %u items, but %u items could not be added (no free slot).",
+                                      b.name, (unsigned)r.statsRaised, (unsigned)r.itemsAdded, (unsigned)r.itemsFailed);
+                        tone = Tone::Bad;
+                    } else {
+                        std::snprintf(buf, sizeof(buf), "%s: raised %u stats and added %u items. Press A to save, Y to undo.", b.name,
+                                      (unsigned)r.statsRaised, (unsigned)r.itemsAdded);
+                    }
+                    say(buf, tone);
+                }
+                if (save.editable() && (d & HidNpadButton_Y)) {
+                    size_t undone = undoBuild(save, b);
+                    clampItemSel(); // removed goods leave the Items list
+                    say(undone ? "Stats put back to the file and this build's added gear removed." : "Nothing to undo for this build.");
+                }
+            } else if (screen == Screen::Add) {
                 if (up) add.move(-1);
                 if (down) add.move(1);
                 if (pageUp) add.page(-1);
@@ -513,6 +544,7 @@ void editorLoop(dsr::Save& save, const std::string& user, const std::string& fil
         v.screen = screen;
         v.statSel = sels[0];
         v.itemSel = sels[1];
+        v.buildSel = buildSel;
         v.mode = mode;
         v.msg = msg;
         v.addQty = addQty;

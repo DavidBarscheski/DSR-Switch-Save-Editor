@@ -1,4 +1,5 @@
 // Host-side tests for the platform-independent core. Build & run with:  make -C tests
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "builds.h"
 #include "catalog.h"
 #include "input.h"
 #include "md5.h"
@@ -177,6 +179,11 @@ static bool onScreen(const RecGfx& g) {
         }
     }
     return true;
+}
+
+static bool has(const RecGfx& g, const std::string& t) {
+    for (auto& x : g.texts) if (x.s == t) return true;
+    return false;
 }
 
 static size_t addableIdxByTag(uint32_t tag) {
@@ -975,6 +982,94 @@ int main() {
         CHECK(!dsr::canStage(r, ring));
     }
 
+    // ---- Builds (builds.cpp) ----
+    {
+        using namespace dsr;
+        CHECK(kBuildCount >= 8);
+        bool giantdad = false;
+        for (size_t bi = 0; bi < kBuildCount; bi++) {
+            const BuildDef& b = kBuilds[bi];
+            if (std::string(b.name) == "Giantdad") giantdad = true;
+            CHECK(b.name && *b.name && b.style && *b.style && b.credit && *b.credit && b.note);
+            CHECK(b.startClass < kStartClassCount);
+            const StartClass& c = kStartClasses[b.startClass];
+            // Every stat is reachable from the class (never below its start), and the stats add up to the guide's level.
+            int64_t sum = 0, classSum = 0;
+            for (size_t i = 0; i < kStatCount; i++) {
+                if (b.stats[i] < c.stats[i] || b.stats[i] > 99) { std::printf("  %s: stat %zu out of range for %s\n", b.name, i, c.name); CHECK(false); }
+                sum += b.stats[i];
+                classSum += c.stats[i];
+            }
+            if (sum - (classSum - (int64_t)c.level) != (int64_t)b.guideLevel) { std::printf("  %s: stats give level %lld, not %u\n", b.name, (long long)(sum - (classSum - c.level)), b.guideLevel); CHECK(false); }
+            // Every item is a normal (not cut, not key) entry of the Add list, listed once, and the gear fits the panel.
+            CHECK(b.itemCount >= 1 && b.itemCount <= 15);
+            for (size_t k = 0; k < b.itemCount; k++) {
+                size_t a = buildItemAddable(b.items[k]);
+                if (a >= kNormalAddableCount || kAddableItems[a].keyItem) { std::printf("  %s: item %u/%u not addable\n", b.name, b.items[k].tag, b.items[k].id); CHECK(false); continue; }
+                for (size_t j = 0; j < k; j++) CHECK(!(b.items[j].tag == b.items[k].tag && b.items[j].id == b.items[k].id));
+            }
+        }
+        CHECK(giantdad);
+        // The class table matches the game's level formula: every class's stats minus its level is 82, except those below.
+        for (size_t c = 0; c < kStartClassCount; c++) {
+            int64_t sum = 0;
+            for (size_t i = 0; i < kStatCount; i++) sum += kStartClasses[c].stats[i];
+            CHECK(sum - kStartClasses[c].level >= 79 && sum - kStartClasses[c].level <= 83);
+        }
+        CHECK(buildItemAddable(BuildItem{0x20000000u, 999999}) == kAddableCount);
+
+        // A character that already owns one item of the build (in the file as loaded).
+        const BuildDef& gd = kBuilds[0];
+        CHECK(std::string(gd.name) == "Giantdad");
+        size_t havel = buildItemAddable(BuildItem{0x20000000u, 100});
+        CHECK(havel < kAddableCount);
+        std::vector<uint8_t> withRing;
+        { Save t; t.load(makeSave(0x2C0)); CHECK(t.addItem(havel, 1) == AddResult::Added); withRing = t.finalize(); }
+        Save s;
+        CHECK(s.load(withRing) == LoadStatus::Ok && s.owns(havel) && !s.dirty());
+        s.set(kFirstStat, 60);                                  // Vitality already above the build's 48
+        BuildState st = buildState(s, gd);
+        CHECK(st.owned == 1 && st.staged == 0 && st.missing == gd.itemCount - 1 && !st.applied());
+        CHECK(buildTarget(s, gd, 0) == 60 && buildTarget(s, gd, 2) == 66);
+        uint32_t expect = buildLevelFor(s, gd);
+        BuildApplyResult r = applyBuild(s, gd);
+        // The test file starts every stat at 10: Attunement, Endurance, Strength and Resistance go up; Dexterity
+        // is already 10, and Intelligence (8) and Faith (10) are not lowered.
+        CHECK(r.statsRaised == 4 && r.itemsAdded == gd.itemCount - 1 && r.itemsFailed == 0);
+        CHECK(s.get(kFirstStat) == 60);                         // never lowered
+        for (size_t i = 1; i < kStatCount; i++) CHECK(s.get(kFirstStat + i) == std::max<uint32_t>(10, gd.stats[i]));
+        CHECK(s.get(kFieldLevel) == expect);
+        CHECK(expect == (uint32_t)(60 + 12 + 66 + 16 + 10 + 11 + 10 + 10 - s.levelOffset()));
+        st = buildState(s, gd);
+        CHECK(st.applied() && st.owned == 1 && st.staged == gd.itemCount - 1 && st.statsToRaise == 0);
+        CHECK(s.addedEntryCount() == gd.itemCount - 1);
+        // Applying again changes nothing.
+        r = applyBuild(s, gd);
+        CHECK(r.statsRaised == 0 && r.itemsAdded == 0 && r.itemsFailed == 0 && s.addedEntryCount() == gd.itemCount - 1);
+        // Another build sharing the ring and Pyromancy Flame only adds what is still missing.
+        const BuildDef* bleed = nullptr;
+        for (size_t bi = 0; bi < kBuildCount; bi++) if (std::string(kBuilds[bi].name) == "Bleed") bleed = &kBuilds[bi];
+        CHECK(bleed != nullptr);
+        if (bleed) { BuildState bs = buildState(s, *bleed); CHECK(bs.owned == 1 && bs.staged >= 2 && bs.missing == bleed->itemCount - bs.owned - bs.staged); }
+        // Undo puts the stats back to the file and removes only what was added in this session.
+        size_t undone = undoBuild(s, gd);
+        CHECK(undone >= gd.itemCount - 1);
+        CHECK(!s.dirty() && s.addedEntryCount() == 0 && s.owns(havel));
+        for (size_t i = kFirstStat; i <= kLastStat; i++) CHECK(!s.changed(i));
+        CHECK(!s.changed(kFieldLevel));
+        CHECK(undoBuild(s, gd) == 0);
+        // The result still saves and loads with a valid checksum.
+        applyBuild(s, gd);
+        Save back;
+        CHECK(back.load(s.finalize()) == LoadStatus::Ok && back.get(kFirstStat + 2) == 66 && back.owns(buildItemAddable(gd.items[0])));
+        // A file that cannot be edited is left alone.
+        auto bad = withRing; bad[0x2C0 + 300] ^= 1;
+        Save ro; ro.load(bad);
+        CHECK(!ro.editable());
+        r = applyBuild(ro, gd);
+        CHECK(r.statsRaised == 0 && r.itemsAdded == 0 && undoBuild(ro, gd) == 0);
+    }
+
     // ---- Screens (ui.cpp), drawn into a recording Gfx ----
     {
         using namespace dsr;
@@ -1043,6 +1138,15 @@ int main() {
                     if (!onScreen(g6) || !noOverlap(g6, "add")) { std::printf("  category %zu selection %zu (%s)\n", c, k, kAddableItems[al.selected()].name); CHECK(false); k = al.size(); c = kCategoryCount; }
                 }
             }
+            // Builds screen: every build, with stats at their maximum (nothing to raise).
+            v.screen = Screen::Builds;
+            for (int sel = 0; sel < (int)kBuildCount; sel++) {
+                RecGfx g9; g9.haveIcons = icons; v.buildSel = sel;
+                v.msg = {"Kirk, Knight of Thorns: raised 7 stats and added 11 items. Press A to save, Y to undo.", Tone::Good};
+                drawEditor(g9, v);
+                if (!onScreen(g9) || !noOverlap(g9, "builds")) { std::printf("  build %s\n", kBuilds[sel].name); CHECK(false); }
+            }
+            v.screen = Screen::Add;
             al.setCategory(Category::All);
             al.setQuery("zzzz"); { RecGfx g7; drawEditor(g7, v); CHECK(onScreen(g7)); CHECK(noOverlap(g7, "empty")); }
             al.setQuery("");
@@ -1050,6 +1154,28 @@ int main() {
             for (Mode m : {Mode::ConfirmSave, Mode::ConfirmQuit}) { RecGfx g8; v.mode = m; v.screen = Screen::Stats; v.summary = changeSummary(s, 9); drawEditor(g8, v); CHECK(onScreen(g8)); CHECK(noOverlap(g8, "dialog")); }
             v.mode = Mode::Edit; v.msg = {};
             s.load(makeSave(0x2C0));
+        }
+        // Builds screen on a fresh character, before and after applying each build, and read-only.
+        {
+            Save b; b.load(makeSave(0x2C0));
+            EditorView bv; bv.save = &b; bv.add = &al; bv.user = v.user; bv.screen = Screen::Builds;
+            for (int sel = 0; sel < (int)kBuildCount; sel++) {
+                bv.buildSel = sel;
+                for (int pass = 0; pass < 2; pass++) {
+                    bv.pending = countChanges(b);
+                    RecGfx g; drawEditor(g, bv);
+                    if (!onScreen(g) || !noOverlap(g, "builds")) { std::printf("  build %s pass %d\n", kBuilds[sel].name, pass); CHECK(false); }
+                    CHECK(has(g, pass == 0 ? "Apply build   (X)" : "Applied   (Y to undo)"));
+                    CHECK(has(g, kBuilds[sel].name));
+                    if (pass == 0) applyBuild(b, kBuilds[sel]);
+                }
+                undoBuild(b, kBuilds[sel]);
+                CHECK(!b.dirty());
+            }
+            RecGfx gt; bv.buildSel = 0; drawEditor(gt, bv); CHECK(has(gt, "Builds") && has(gt, "Apply") && has(gt, "Undo"));
+            CHECK(has(gt, "Zweihander") && has(gt, "Havel's Ring") && has(gt, "Black Flame"));
+            Save ro; auto bad = makeSave(0x2C0); bad[0x2C0 + 300] ^= 1; ro.load(bad); bv.save = &ro;
+            RecGfx gr; drawEditor(gr, bv); CHECK(onScreen(gr) && noOverlap(gr, "builds read-only") && has(gr, "Read-only"));
         }
         // The icon is requested for every visible row, and a missing icon still draws something.
         { RecGfx g; v.screen = Screen::Add; al.setCategory(Category::Rings); drawEditor(g, v); CHECK(g.icons == 8 + 1); }
@@ -1151,7 +1277,20 @@ int main() {
         { RecGfx g; drawEditor(g, v); save("add_rings", g.log); }
         al.setCategory(Category::All); al.setQuery("sign"); v.msg = {};
         { RecGfx g; drawEditor(g, v); save("add_search", g.log); }
-        al.setQuery(""); v.mode = Mode::ConfirmSave;
+        al.setQuery("");
+        {
+            Save b; b.load(makeSave(0x2C0));
+            EditorView bv; bv.save = &b; bv.add = &al; bv.user = "Player"; bv.screen = Screen::Builds;
+            b.addItem(buildItemAddable(kBuilds[0].items[7]), 1); // one piece of the gear already added
+            bv.pending = countChanges(b);
+            { RecGfx g; drawEditor(g, bv); save("builds", g.log); }
+            applyBuild(b, kBuilds[0]); bv.pending = countChanges(b);
+            bv.msg = {"Giantdad: raised 4 stats and added 9 items. Press A to save, Y to undo.", Tone::Good};
+            { RecGfx g; drawEditor(g, bv); save("builds_applied", g.log); }
+            bv.buildSel = 8; bv.msg = {};
+            { RecGfx g; drawEditor(g, bv); save("builds_faith", g.log); }
+        }
+        v.mode = Mode::ConfirmSave;
         { RecGfx g; drawEditor(g, v); save("confirm", g.log); }
     }
 

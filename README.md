@@ -13,6 +13,8 @@ and writes it back, with a backup first every time.
 - **Add:** put items into your inventory that you don't have yet: 217 goods (materials, consumables, spells, key items), 41 rings,
   232 armor pieces and 210 weapons and shields (including ammunition). Everything is the +0 version, with the game's own stack
   limits and durability.
+- **Builds:** 11 well-known builds (Giantdad, Black Knight, Quality, Pure Pyromancer, a sorcery and a faith build and more).
+  Pick one to raise your stats to it and add its gear at +0 in one go, then review the changes before saving.
 - **Browse with ease:** category tabs, search by name, Owned / Missing / Staged status, and the game's item icons if you add them.
 - **Several characters:** if the save holds more than one, you choose which to edit.
 - **Safe by design:** a verified backup before every write, with read-back checks after. See [Safety](#safety).
@@ -27,21 +29,35 @@ and writes it back, with a backup first every time.
 
 | Button | Action |
 | --- | --- |
-| ZL / ZR (or −) | Switch between Stats, Items and Add |
+| ZL / ZR (or −) | Switch between Stats, Items, Add and Builds |
 | Up / Down, left stick | Move. Hold to repeat, and it speeds up |
 | Left / Right | Change the value by 1. Hold to speed up: 1, then 10, then 100 per step. On the Add screen: the amount to add |
 | L / R | Stats: −1000 / +1000. Add screen: previous / next category |
 | Right stick | Add screen: up/down scrolls a page at a time, left/right changes category |
 | Left stick click | Add screen: search by name (system keyboard) |
 | Right stick click | Add screen: show / hide the 8 cut armor pieces (see below) |
-| X | Set to maximum (Stats and Items). Add screen: add the item (stackable items: the chosen amount) |
-| Y | Revert (on the Add screen: undo an add) |
+| X | Set to maximum (Stats and Items). Add screen: add the item (stackable items: the chosen amount). Builds: apply the build |
+| Y | Revert (on the Add screen: undo an add; on Builds: undo the build) |
 | A | Save: shows the list of changes and asks to confirm |
 | B or + | Exit (asks if there are unsaved changes) |
 
 On the Add screen, an item you already own says so, and equipment you own cannot be added twice. Stackable items start at an amount of 1.
 Key items can skip story progress, so only add them if you know what they do. The unobtainable Elite Cleric and Mage Smith armor
 is hidden by default: click the right stick on the Add screen to show those 8 pieces at the end of the list, and again to hide them.
+
+### Builds
+
+The Builds screen lists presets taken from published Dark Souls Remastered guides. Each shows its target stats (orange where your
+character would go up), your level after applying it, the class the guide starts from, and its gear with what you already own
+(green dot), what was added now (orange) and what is missing (grey). X applies it:
+
+- Stats are only ever **raised** to the build's values. A stat that is already higher stays as it is, and so does any stat a build
+  doesn't need. Level follows as usual, so if your class started with different stats your level can differ from the guide's.
+- Gear you don't own is added once, at +0. Gear you own is left alone. Infused or upgraded weapons from a guide are added as the
+  plain weapon (the build's note says when), so upgrading and infusing is still up to you in the game.
+- Nothing is written until you press A and confirm the list of changes. Y puts the eight stats (and level) back to what the file has
+  and removes this build's gear that was added in this session, including gear another build or the Add screen added.
+- HP and stamina are not changed. Check them in game after saving (see [What is and isn't covered](#what-is-and-isnt-covered)).
 
 ### Item icons (optional)
 
@@ -75,6 +91,8 @@ from your own copy of the game with the scripts in `tools/` (see the notes at th
 - **Experimental:** key items and the hidden cut armor. The app labels them as such.
 - Not offered: Estus Flask (upgrading it changes its item ID), gestures, unused entries, and upgraded or infused (+N) gear.
 - Only items in the character's inventory are shown. The bottomless box is not read or changed.
+- Builds only change the eight attributes, Level and the inventory; whether the game recalculates HP and stamina from the new
+  Vitality and Endurance on load has not been tested yet.
 - Value limits (for example stats 1-99 and HP up to 9999) are conservative guards chosen for this app, not limits taken from the game files.
 
 For exactly what is written and why, see [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
@@ -93,7 +111,7 @@ and paste its output into `SDL_LIBS` in the Makefile.
 
 ## Tests
 
-The save logic, the backup transaction, the Add list and the screen layout have no console dependencies and are tested on a PC:
+The save logic, the backup transaction, the Add list, the build presets and the screen layout have no console dependencies and are tested on a PC:
 
 ```
 make -C tests
@@ -109,7 +127,7 @@ can only be checked on hardware.
 
 ```
 include/   headers (save format, backup transaction, Add list, drawing interface, screens, input)
-source/    main.cpp (flow, input, files), gfx_sdl.cpp (SDL drawing), ui.cpp (screens), catalog.cpp (Add list),
+source/    main.cpp (flow, input, files), gfx_sdl.cpp (SDL drawing), ui.cpp (screens), catalog.cpp (Add list), builds.cpp (presets),
            save.cpp (format and edits), persist.cpp (backup and write), md5.cpp, generated item tables (*.inc)
 tests/     host unit tests
 docs/      how the editor works
@@ -122,6 +140,12 @@ tools/     scripts to extract item icons from your own game dump, and to render 
 Save layout and offsets: Jojo's Dark Souls Remastered config/script in
 [EdiZon_CheatsConfigsAndScripts](https://github.com/WerWolv/EdiZon_CheatsConfigsAndScripts). Built with
 [devkitPro](https://devkitpro.org/), libnx and SDL2. Made by D-Barsh and Claude.
+
+Build presets (stats and gear lists only) come from these guides and their authors: the community Giantdad build as written up by
+[GameSkinny](https://www.gameskinny.com/?p=58848) and [Screen Rant](https://screenrant.com/dark-souls-best-unconventional-builds/);
+the Black Knight build by Baal-Avatar on the [Fextralife wiki](https://darksouls.wiki.fextralife.com/Black+Knight+Build); Slow-Walk by
+JerpDoesGames and the other builds as listed by [TheGamer](https://www.thegamer.com/dark-souls-best-builds/), with the bleed,
+pyromancer and faith stats also matching [Gamers Decide](https://www.gamersdecide.com/articles/dark-souls-remastered-best-builds).
 
 ## Disclaimer
 

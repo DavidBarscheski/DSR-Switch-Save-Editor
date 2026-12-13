@@ -1,5 +1,7 @@
 #include "ui.h"
 
+#include "builds.h"
+
 #include <algorithm>
 #include <cstdio>
 
@@ -234,9 +236,9 @@ void header(Gfx& g, const EditorView& v) {
 }
 
 void tabs(Gfx& g, Screen cur) {
-    static const char* const names[] = {"Stats", "Items", "Add"};
+    static const char* const names[kScreenCount] = {"Stats", "Items", "Add", "Builds"};
     int x = kPad;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < kScreenCount; i++) {
         int w = g.textWidth(names[i], 22) + 44;
         bool on = (int)cur == i;
         textMid(g, names[i], x + w / 2, 66, 40, 22, on ? kText : kMuted, Align::Center);
@@ -377,6 +379,113 @@ void drawAdd(Gfx& g, const EditorView& v) {
                 can);
 }
 
+// Name as shown in a build's gear list: the Add screen's "[Source]" suffix for boss weapons is dropped.
+std::string gearName(size_t addable) {
+    std::string n = kAddableItems[addable].name;
+    size_t br = n.find(" [");
+    return br == std::string::npos ? n : n.substr(0, br);
+}
+
+constexpr int kBuildListW = 400;
+
+void drawBuilds(Gfx& g, const EditorView& v) {
+    const Save& s = *v.save;
+    const int top = kContentTop + 4, ph = kRows * kRowH + 8, n = (int)kBuildCount;
+    const int sel = std::min(std::max(v.buildSel, 0), n - 1);
+    Rect list = R(kPad, top, kBuildListW, ph);
+    g.fillRound(list, kPanel, 12);
+    int first = scrollTop(sel, n, kRows);
+    for (int i = 0; i < kRows && first + i < n; i++) {
+        const BuildDef& b = kBuilds[first + i];
+        Rect row = R(list.x + 6, list.y + 4 + i * kRowH, list.w - 12, kRowH);
+        rowBase(g, row, first + i == sel);
+        // The style is shown in the detail panel; the list only marks builds whose gear was added in this session.
+        BuildState st = buildState(s, b);
+        const bool staged = st.applied() && st.staged > 0;
+        int rw = staged ? g.textWidth("Staged", 17) + 20 : 0;
+        textMid(g, fitText(g, b.name, row.w - 26 - rw - 16, 22), row.x + 26, row.y, kRowH, 22, kText);
+        if (staged) textMid(g, "Staged", row.x + row.w - 16, row.y, kRowH, 17, kEmber, Align::Right);
+    }
+
+    const BuildDef& b = kBuilds[sel];
+    const StartClass& sc = kStartClasses[b.startClass];
+    const BuildState st = buildState(s, b);
+    Rect p = R(kPad + kBuildListW + kGap, top, kScreenW - 2 * kPad - kBuildListW - kGap, ph);
+    g.fillRound(p, kPanel, 12);
+    const int x = p.x + 26, w = p.w - 52;
+    int y = p.y + 18;
+
+    // Name and style
+    int sw = g.textWidth(b.style, 18) + 26;
+    Rect chip = R(x + w - sw, y + 4, sw, 32);
+    g.outlineRound(chip, kLine, 1, 16);
+    textMid(g, b.style, chip.x + sw / 2, chip.y, chip.h, 18, kMuted, Align::Center);
+    g.text(fitText(g, b.name, w - sw - 16, 30), x, y, 30, kText);
+    y += g.lineHeight(30) + 2;
+    g.text(fitText(g, "Start as " + std::string(sc.name) + ".  Soul level " + std::to_string(b.guideLevel) + " in the guide.", w, 19),
+           x, y, 19, kMuted);
+    y += g.lineHeight(19) + 12;
+
+    // Stats: four columns, two rows. Orange where applying would raise the stat.
+    static const char* const abbr[kStatCount] = {"VIT", "ATT", "END", "STR", "DEX", "RES", "INT", "FTH"};
+    const int colW = w / 4, statH = 28;
+    for (size_t i = 0; i < kStatCount; i++) {
+        int cx = x + (int)(i % 4) * colW, cy = y + (int)(i / 4) * statH;
+        uint32_t now = s.get(kFirstStat + i), to = buildTarget(s, b, i);
+        g.text(abbr[i], cx, cy, 18, kMuted);
+        std::string val = to > now ? std::to_string(now) + " -> " + std::to_string(to) : std::to_string(to);
+        g.text(val, cx + 52, cy, 19, to > now ? kEmber : kText);
+    }
+    y += 2 * statH + 6;
+
+    // Level for this character, and the action.
+    const uint32_t lvNow = s.get(kFieldLevel), lvTo = buildLevelFor(s, b);
+    g.text("Level", x, y + 8, 18, kMuted);
+    g.text(lvTo != lvNow ? std::to_string(lvNow) + " -> " + std::to_string(lvTo) : std::to_string(lvNow), x + 70, y + 7, 21,
+           lvTo != lvNow ? kEmber : kText);
+    const bool can = s.editable() && !st.applied();
+    bool statsEdited = false;
+    for (size_t i = kFirstStat; i <= kLastStat; i++) statsEdited = statsEdited || s.changed(i);
+    std::string label = !s.editable() ? "Read-only" : can ? "Apply build   (X)" : (st.staged || statsEdited) ? "Applied   (Y to undo)" : "Already matches";
+    Rect btn = R(x + w - 290, y, 290, 40);
+    pill(g, btn, label, 20, can ? kEmber : kPanel2, can ? kEmberText : kMuted, Color{0, 0, 0, 0}, 10);
+    y += 40 + 10;
+    g.fill(R(x, y, w, 1), kLine);
+    y += 10;
+
+    // Gear, three columns. Dot colour: green owned, orange added now, grey missing.
+    g.text("Gear at +0", x, y, 19, kMuted);
+    std::string counts = std::to_string(st.owned) + " owned";
+    if (st.staged) counts += ",  " + std::to_string(st.staged) + " added";
+    if (st.missing) counts += ",  " + std::to_string(st.missing) + " to add";
+    g.text(counts, x + w, y, 19, kMuted, Align::Right);
+    y += g.lineHeight(19) + 6;
+    const int gearW = w / 3, gearH = 24;
+    for (size_t k = 0; k < b.itemCount; k++) {
+        size_t a = buildItemAddable(b.items[k]);
+        int cx = x + (int)(k % 3) * gearW, cy = y + (int)(k / 3) * gearH;
+        Color dot = kDim;
+        std::string nm = "?";
+        if (a < kAddableCount) {
+            nm = gearName(a);
+            dot = s.addedThisSession(a) ? kEmber : s.owns(a) ? kGood : kDim;
+        }
+        g.fillRound(R(cx, cy + (g.lineHeight(17) - 8) / 2, 8, 8), dot, 4);
+        g.text(fitText(g, nm, gearW - 24, 17), cx + 14, cy, 17, kText);
+    }
+    y += (int)((b.itemCount + 2) / 3) * gearH + 8;
+
+    // Note and credit, as much as fits.
+    std::string note = b.note;
+    if (!note.empty()) note += "\n";
+    note += "Build: " + std::string(b.credit) + ".";
+    for (const std::string& l : wrapText(g, note, w, 17)) {
+        if (y + g.lineHeight(17) > p.y + p.h - 12) break;
+        g.text(l, x, y, 17, kMuted);
+        y += g.lineHeight(17);
+    }
+}
+
 void drawItems(Gfx& g, const EditorView& v) {
     const Save& s = *v.save;
     const int top = kContentTop + 4, ph = kRows * kRowH + 8, n = (int)s.itemCount();
@@ -468,7 +577,8 @@ void drawEditor(Gfx& g, const EditorView& v) {
     tabs(g, v.screen);
     if (v.screen == Screen::Stats) drawStats(g, v);
     else if (v.screen == Screen::Items) drawItems(g, v);
-    else drawAdd(g, v);
+    else if (v.screen == Screen::Add) drawAdd(g, v);
+    else drawBuilds(g, v);
 
     if (!v.msg.text.empty()) {
         g.text(fitText(g, v.msg.text, kScreenW - 2 * kPad, 19), kPad, 634, 19, toneColor(v.msg.tone));
@@ -476,7 +586,9 @@ void drawEditor(Gfx& g, const EditorView& v) {
         g.text("Read-only: " + std::string(statusText(v.save->status())), kPad, 634, 19, kBad);
     }
 
-    if (v.screen == Screen::Add)
+    if (v.screen == Screen::Builds)
+        footer(g, {{"Up Down", "Build"}, {"X", "Apply"}, {"Y", "Undo"}, {"A", "Save"}, {"ZL ZR", "Tabs"}});
+    else if (v.screen == Screen::Add)
         footer(g, {{"Up Down", "Move"}, {"Left Right", "Amount"}, {"L R", "Category"}, {"X", "Add"}, {"Y", "Undo"}, {"L3", "Search"}, {"A", "Save"}, {"ZL ZR", "Tabs"}});
     else if (v.screen == Screen::Items)
         footer(g, {{"Up Down", "Item"}, {"Left Right", "Change"}, {"X", "Max"}, {"Y", "Revert"}, {"A", "Save"}, {"ZL ZR", "Tabs"}});
